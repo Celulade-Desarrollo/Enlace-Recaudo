@@ -1,6 +1,16 @@
 import { obtenerFechaHoraActual, obtenerPartesColombia } from '../types/transaccion';
 import type { ProductoFactura } from '../types/producto';
 import { prepararPrefactura, totalProductos, formatearPesos } from './productosService';
+import {
+  esDistribucionValida, mediosPago, nombresMediosPago, obtenerMediosActivos,
+  type MedioPago, type MontosPago
+} from '../types/pagoTransportista';
+
+interface PagoEnCurso {
+  facturaNumero: string;
+  montos: MontosPago;
+  siguiente: number;
+}
 
 export interface FacturaResumenItem {
   numero: string;
@@ -23,6 +33,8 @@ export interface TiendaRuta {
   metodoPago?: 'QR Bre-B' | 'Efectivo' | 'Mixto' | 'Dos QR Bre-B' | string;
   montoEfectivo?: number;
   montoDigital?: number;
+  montoCredito?: number;
+  pagoEnCurso?: PagoEnCurso;
   facturasDetalle?: FacturaResumenItem[];
 }
 
@@ -50,6 +62,7 @@ export interface CierreRutaInfo {
   totalRecaudado: number;
   totalEfectivo: number;
   totalDigital: number;
+  totalCredito: number;
   totalPendiente: number;
   totalAsignado: number;
   tiendasVisitadas: number;
@@ -70,6 +83,7 @@ export interface ResumenRutaDetallado {
   totalRecaudado: number;
   totalEfectivo: number;
   totalDigital: number;
+  totalCredito: number;
   totalPendiente: number;
   porcentajeRecaudado: number;
   porcentajeVisitadas: number;
@@ -85,6 +99,11 @@ export interface ResumenRutaDetallado {
 const STORAGE_RUTAS_KEY = 'enlace_transportista_rutas';
 const STORAGE_PREFACTURAS_KEY = 'enlace_transportista_prefacturas';
 const STORAGE_CIERRE_KEY = 'enlace_transportista_cierre_ruta';
+const almacenamientoGeneral = {
+  tiendas: STORAGE_RUTAS_KEY,
+  prefacturas: STORAGE_PREFACTURAS_KEY,
+  cierre: STORAGE_CIERRE_KEY
+};
 
 const INITIAL_TIENDAS: TiendaRuta[] = [
   // Pendientes (6)
@@ -414,16 +433,29 @@ export interface DetallePagoRegistro {
 }
 
 export const transportistaService = {
+  almacenamiento: almacenamientoGeneral,
+
   getTiendasRuta(): TiendaRuta[] {
     try {
-      const data = localStorage.getItem(STORAGE_RUTAS_KEY);
+      const data = localStorage.getItem(this.almacenamiento.tiendas);
       if (data) {
         return JSON.parse(data);
       }
     } catch {
       // fallback
     }
-    return INITIAL_TIENDAS;
+    if (this.almacenamiento === almacenamientoGeneral) return INITIAL_TIENDAS;
+    return INITIAL_TIENDAS.map((tienda) => ({
+      id: tienda.id,
+      nombre: tienda.nombre,
+      direccion: tienda.direccion,
+      telefono: tienda.telefono,
+      estado: 'pendiente',
+      saldoTotal: tienda.saldoTotal,
+      saldoTotalNum: tienda.saldoTotalNum,
+      facturasCount: tienda.facturasCount,
+      facturasDetalle: tienda.facturasDetalle?.map((factura) => ({ ...factura, estado: 'pendiente' }))
+    }));
   },
 
   getTiendaById(id: string): TiendaRuta | undefined {
@@ -433,7 +465,7 @@ export const transportistaService = {
 
   getPrefacturasByTienda(tiendaId: string): PrefacturaCliente[] {
     try {
-      const data = localStorage.getItem(STORAGE_PREFACTURAS_KEY);
+      const data = localStorage.getItem(this.almacenamiento.prefacturas);
       if (data) {
         const stored = JSON.parse(data);
         if (stored[tiendaId]) return stored[tiendaId].map(prepararPrefactura);
@@ -470,6 +502,12 @@ export const transportistaService = {
   },
 
   guardarPrefactura(tiendaId: string, prefactura: PrefacturaCliente): void {
+    const tiendaActual = this.getTiendaById(tiendaId);
+    if (tiendaActual?.pagoEnCurso || tiendaActual?.facturasDetalle?.some(
+      (factura) => factura.numero === prefactura.numeroPrefactura && factura.estado === 'cobrada'
+    ) || this.getCierreRuta()?.cerrada) {
+      throw new Error('No se puede modificar una factura con un cobro iniciado o una ruta cerrada.');
+    }
     const anteriores = this.getPrefacturasByTienda(tiendaId);
     const anterior = anteriores.find((item) => item.id === prefactura.id);
     if (!anterior) throw new Error('No se encontró la factura seleccionada.');
@@ -479,7 +517,7 @@ export const transportistaService = {
     }
 
     let guardadas: Record<string, PrefacturaCliente[]> = {};
-    const raw = localStorage.getItem(STORAGE_PREFACTURAS_KEY);
+    const raw = localStorage.getItem(this.almacenamiento.prefacturas);
     if (raw) {
       try { guardadas = JSON.parse(raw); } catch { /* Recuperar catálogo local dañado. */ }
     }
@@ -488,16 +526,25 @@ export const transportistaService = {
     const rutas = this.getTiendasRuta().map((tienda) => {
       if (tienda.id !== tiendaId) return tienda;
       const total = tienda.saldoTotalNum - anterior.saldoTotalNum + prefactura.saldoTotalNum;
-      return { ...tienda, saldoTotalNum: total, saldoTotal: formatearPesos(total) };
+      return {
+        ...tienda,
+        saldoTotalNum: total,
+        saldoTotal: formatearPesos(total),
+        facturasDetalle: tienda.facturasDetalle?.map((factura) =>
+          factura.numero === prefactura.numeroPrefactura
+            ? { ...factura, saldoNum: prefactura.saldoTotalNum, saldo: prefactura.saldoTotal }
+            : factura
+        )
+      };
     });
 
-    const rutasPrevias = localStorage.getItem(STORAGE_RUTAS_KEY);
+    const rutasPrevias = localStorage.getItem(this.almacenamiento.tiendas);
     try {
-      localStorage.setItem(STORAGE_RUTAS_KEY, JSON.stringify(rutas));
-      localStorage.setItem(STORAGE_PREFACTURAS_KEY, JSON.stringify({ ...guardadas, [tiendaId]: nuevas }));
+      localStorage.setItem(this.almacenamiento.tiendas, JSON.stringify(rutas));
+      localStorage.setItem(this.almacenamiento.prefacturas, JSON.stringify({ ...guardadas, [tiendaId]: nuevas }));
     } catch (error) {
-      if (rutasPrevias === null) localStorage.removeItem(STORAGE_RUTAS_KEY);
-      else localStorage.setItem(STORAGE_RUTAS_KEY, rutasPrevias);
+      if (rutasPrevias === null) localStorage.removeItem(this.almacenamiento.tiendas);
+      else localStorage.setItem(this.almacenamiento.tiendas, rutasPrevias);
       throw error;
     }
   },
@@ -535,7 +582,7 @@ export const transportistaService = {
         }
         return t;
       });
-      localStorage.setItem(STORAGE_RUTAS_KEY, JSON.stringify(updated));
+      localStorage.setItem(this.almacenamiento.tiendas, JSON.stringify(updated));
     } catch (e) {
       console.error('[transportistaService] Error al registrar pago:', e);
     }
@@ -601,10 +648,58 @@ export const transportistaService = {
           facturasDetalle: facturasActualizadas
         };
       });
-      localStorage.setItem(STORAGE_RUTAS_KEY, JSON.stringify(updated));
+      localStorage.setItem(this.almacenamiento.tiendas, JSON.stringify(updated));
     } catch (e) {
       console.error('[transportistaService] Error al registrar pago detallado:', e);
     }
+  },
+
+  confirmarTramoPago(
+    tiendaId: string,
+    facturaNumero: string,
+    montos: MontosPago,
+    medio: MedioPago,
+    indice: number
+  ): void {
+    const tiendas = this.getTiendasRuta();
+    const tienda = tiendas.find(({ id }) => id === tiendaId);
+    const facturas = this.getPrefacturasByTienda(tiendaId);
+    const factura = facturas.find(({ numeroPrefactura }) => numeroPrefactura === facturaNumero);
+    const medios = obtenerMediosActivos(montos);
+    const enCurso = tienda?.pagoEnCurso;
+    const esConsolidada = facturas.length === 1;
+    if (!tienda || !factura || this.getCierreRuta()?.cerrada || !esDistribucionValida(montos, factura.saldoTotalNum)
+      || medios[indice] !== medio || indice !== (enCurso?.siguiente ?? 0)
+      || (enCurso && (enCurso.facturaNumero !== facturaNumero
+        || mediosPago.some((item) => enCurso.montos[item] !== montos[item])))
+      || (esConsolidada && tienda.estado === 'visitado' && !enCurso)
+      || tienda.facturasDetalle?.some((item) => item.numero === facturaNumero && item.estado === 'cobrada')) {
+      throw new Error('El estado de este cobro cambió. Vuelve a abrir la tienda para continuar.');
+    }
+
+    const terminado = indice + 1 === medios.length;
+    const monto = montos[medio];
+    const montoCredito = (tienda.montoCredito ?? 0) + (medio === 'credito' ? monto : 0);
+    const montoDigital = (tienda.montoDigital ?? 0) + (medio === 'transferencia' ? monto : 0);
+    const montoEfectivo = (tienda.montoEfectivo ?? 0) + (medio === 'efectivo' ? monto : 0);
+    const acumulado = { credito: montoCredito, transferencia: montoDigital, efectivo: montoEfectivo };
+    const tiendaActualizada: TiendaRuta = {
+      ...tienda,
+      montoCredito,
+      montoDigital,
+      montoEfectivo,
+      recaudado: formatearPesos(montoCredito + montoDigital + montoEfectivo),
+      metodoPago: obtenerMediosActivos(acumulado).map((item) => nombresMediosPago[item]).join(' + '),
+      estado: terminado ? 'visitado' : tienda.estado,
+      horaVisita: terminado ? obtenerPartesColombia().horaFormateada : tienda.horaVisita,
+      pagoEnCurso: terminado ? undefined : { facturaNumero, montos, siguiente: indice + 1 },
+      facturasDetalle: tienda.facturasDetalle?.map((item) =>
+        terminado && (esConsolidada || item.numero === facturaNumero) ? { ...item, estado: 'cobrada' } : item
+      )
+    };
+    localStorage.setItem(this.almacenamiento.tiendas, JSON.stringify(
+      tiendas.map((item) => item.id === tiendaId ? tiendaActualizada : item)
+    ));
   },
 
   // Obtener total a recaudar hoy
@@ -620,7 +715,7 @@ export const transportistaService = {
   // Obtener información de cierre de ruta si ya fue realizada
   getCierreRuta(): CierreRutaInfo | null {
     try {
-      const data = localStorage.getItem(STORAGE_CIERRE_KEY);
+      const data = localStorage.getItem(this.almacenamiento.cierre);
       if (data) {
         return JSON.parse(data);
       }
@@ -643,6 +738,7 @@ export const transportistaService = {
       totalRecaudado: resumen.totalRecaudado,
       totalEfectivo: resumen.totalEfectivo,
       totalDigital: resumen.totalDigital,
+      totalCredito: resumen.totalCredito,
       totalPendiente: resumen.totalPendiente,
       totalAsignado: resumen.totalAsignado,
       tiendasVisitadas: resumen.tiendasVisitadas,
@@ -657,13 +753,13 @@ export const transportistaService = {
       cerrada: true
     };
 
-    localStorage.setItem(STORAGE_CIERRE_KEY, JSON.stringify(cierreInfo));
+    localStorage.setItem(this.almacenamiento.cierre, JSON.stringify(cierreInfo));
     return cierreInfo;
   },
 
   // Reabrir ruta (para fines de demo o modificaciones)
   reabrirRuta(): void {
-    localStorage.removeItem(STORAGE_CIERRE_KEY);
+    localStorage.removeItem(this.almacenamiento.cierre);
   },
 
   // Obtener resumen completo y detallado de todas las rutas y paradas
@@ -673,24 +769,25 @@ export const transportistaService = {
     const pendientes = tiendas.filter((t) => t.estado === 'pendiente');
 
     const totalAsignado = tiendas.reduce((acc, t) => acc + t.saldoTotalNum, 0);
-    const totalRecaudado = visitadas.reduce((acc, t) => {
-      if (t.recaudado) {
-        const val = parseInt(t.recaudado.replace(/\D/g, '') || '0', 10);
-        return acc + (val > 0 ? val : t.saldoTotalNum);
-      }
-      return acc + t.saldoTotalNum;
+    const totalRecaudado = tiendas.reduce((acc, t) => {
+      if (t.recaudado) return acc + Number(t.recaudado.replace(/\D/g, ''));
+      return acc + (t.estado === 'visitado' ? t.saldoTotalNum : 0);
     }, 0);
-    const totalPendiente = pendientes.reduce((acc, t) => acc + t.saldoTotalNum, 0);
+    const totalPendiente = Math.max(0, totalAsignado - totalRecaudado);
 
-    const totalEfectivo = visitadas.reduce((acc, t) => acc + (t.montoEfectivo ?? 0), 0);
-    const totalDigital = visitadas.reduce((acc, t) => {
+    const totalEfectivo = tiendas.reduce((acc, t) => acc + (t.montoEfectivo ?? 0), 0);
+    const totalCredito = tiendas.reduce((acc, t) => acc + (t.montoCredito ?? 0), 0);
+    const totalDigital = tiendas.reduce((acc, t) => {
       if (t.montoDigital !== undefined) return acc + t.montoDigital;
+      if (t.estado === 'pendiente') return acc;
       const ef = t.montoEfectivo ?? 0;
       return acc + Math.max(0, t.saldoTotalNum - ef);
     }, 0);
 
     const facturasTotal = tiendas.reduce((acc, t) => acc + (t.facturasDetalle?.length ?? t.facturasCount), 0);
-    const facturasCobradas = visitadas.reduce((acc, t) => acc + (t.facturasDetalle?.length ?? t.facturasCount), 0);
+    const facturasCobradas = this.almacenamiento === almacenamientoGeneral
+      ? visitadas.reduce((acc, t) => acc + (t.facturasDetalle?.length ?? t.facturasCount), 0)
+      : tiendas.reduce((acc, t) => acc + (t.facturasDetalle?.filter((f) => f.estado === 'cobrada').length ?? 0), 0);
     const facturasPendientes = facturasTotal - facturasCobradas;
 
     const porcentajeRecaudado = totalAsignado > 0 ? Math.round((totalRecaudado / totalAsignado) * 100) : 0;
@@ -704,6 +801,7 @@ export const transportistaService = {
       totalRecaudado,
       totalEfectivo,
       totalDigital,
+      totalCredito,
       totalPendiente,
       porcentajeRecaudado,
       porcentajeVisitadas,
@@ -717,3 +815,18 @@ export const transportistaService = {
     };
   }
 };
+
+export type ServicioTransportista = typeof transportistaService;
+
+export function crearServicioRuta(rutaId: string, fecha = new Date()): ServicioTransportista {
+  const { anio, mesNum, dia } = obtenerPartesColombia(fecha);
+  const jornada = `${rutaId}:${anio}${mesNum}${dia}`;
+  return {
+    ...transportistaService,
+    almacenamiento: {
+      tiendas: `${STORAGE_RUTAS_KEY}:${jornada}`,
+      prefacturas: `${STORAGE_PREFACTURAS_KEY}:${jornada}`,
+      cierre: `${STORAGE_CIERRE_KEY}:${jornada}`
+    }
+  };
+}

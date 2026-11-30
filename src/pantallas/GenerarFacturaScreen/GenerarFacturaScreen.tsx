@@ -6,6 +6,7 @@ import { ModalOpcionPago } from '../../components/molecules/ModalOpcionPago/Moda
 import { ModalEditarProducto } from '../../components/molecules/ModalEditarProducto/ModalEditarProducto';
 import type { PrefacturaCliente } from '../../services/transportistaService';
 import type { ProductoFactura } from '../../types/producto';
+import type { MontosPago } from '../../types/pagoTransportista';
 import { actualizarProductos, formatearPesos, subtotalProducto } from '../../services/productosService';
 import './generarFactura.css';
 
@@ -14,18 +15,16 @@ interface GenerarFacturaScreenProps {
   onBack: () => void;
   onPrefacturaChange: (prefactura: PrefacturaCliente) => void;
   onGuardarFactura: (prefactura: PrefacturaCliente) => void;
-  onPagoCompletoDigital: () => void;
-  onPagoDosQr: (montoQr1: number, montoQr2: number) => void;
-  onPagoParcial: (montoDigital: number, restanteEfectivo: number) => void;
-  onPagoEfectivo: () => void;
+  onDistribuirPago: (montos: MontosPago) => void;
+  montosIniciales?: MontosPago;
   className?: string;
 }
 
 export function GenerarFacturaScreen({
   prefactura, onBack, onPrefacturaChange, onGuardarFactura,
-  onPagoCompletoDigital, onPagoDosQr, onPagoParcial, onPagoEfectivo, className = ''
+  onDistribuirPago, montosIniciales, className = ''
 }: GenerarFacturaScreenProps) {
-  const [isModalOpcionesOpen, setIsModalOpcionesOpen] = useState(false);
+  const [isModalOpcionesOpen, setIsModalOpcionesOpen] = useState(montosIniciales !== undefined);
   const [productoEnEdicion, setProductoEnEdicion] = useState<ProductoFactura | null>(null);
   const [eliminado, setEliminado] = useState<{ producto: ProductoFactura; index: number } | null>(null);
   const [error, setError] = useState('');
@@ -130,11 +129,14 @@ export function GenerarFacturaScreen({
           onCantidadChange={cambiarCantidad} onCancelar={cancelarEdicion}
           onGuardar={() => setProductoEnEdicion(null)} onEliminar={eliminarProducto} />}
       </AnimatePresence>
-      <ModalOpcionPago isOpen={isModalOpcionesOpen} onClose={() => setIsModalOpcionesOpen(false)} prefactura={prefactura}
-        onSelectPagoCompletoDigital={() => { setIsModalOpcionesOpen(false); onPagoCompletoDigital(); }}
-        onSelectPagoDosQr={(monto1, monto2) => { setIsModalOpcionesOpen(false); onPagoDosQr(monto1, monto2); }}
-        onSelectPagoParcial={(digital, efectivo) => { setIsModalOpcionesOpen(false); onPagoParcial(digital, efectivo); }}
-        onSelectPagoEfectivo={() => { setIsModalOpcionesOpen(false); onPagoEfectivo(); }} />
+      {isModalOpcionesOpen && (
+        <ModalOpcionPago
+          prefactura={prefactura}
+          montosIniciales={montosIniciales}
+          onClose={() => setIsModalOpcionesOpen(false)}
+          onContinuar={(montos) => { setIsModalOpcionesOpen(false); onDistribuirPago(montos); }}
+        />
+      )}
     </div>
   );
 }

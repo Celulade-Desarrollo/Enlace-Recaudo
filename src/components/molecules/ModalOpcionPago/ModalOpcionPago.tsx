@@ -1,477 +1,173 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { Icon } from '../../atoms/Icon/Icon';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Icon, type IconName } from '../../atoms/Icon/Icon';
+import { formatearPesos } from '../../../services/productosService';
 import type { PrefacturaCliente } from '../../../services/transportistaService';
+import {
+  esDistribucionValida, mediosPago, montosVacios, nombresMediosPago, totalPago,
+  type MedioPago, type MontosPago
+} from '../../../types/pagoTransportista';
+import './modalOpcionPago.css';
 
-export interface ModalOpcionPagoProps {
-  isOpen: boolean;
-  onClose: () => void;
+interface ModalOpcionPagoProps {
   prefactura: PrefacturaCliente;
-  onSelectPagoCompletoDigital: () => void;
-  onSelectPagoDosQr: (montoQr1: number, montoQr2: number) => void;
-  onSelectPagoParcial: (montoDigital: number, restanteEfectivo: number) => void;
-  onSelectPagoEfectivo: () => void;
+  montosIniciales?: MontosPago;
+  onClose: () => void;
+  onContinuar: (montos: MontosPago) => void;
 }
 
-export const ModalOpcionPago: React.FC<ModalOpcionPagoProps> = ({
-  isOpen,
-  onClose,
-  prefactura,
-  onSelectPagoCompletoDigital,
-  onSelectPagoDosQr,
-  onSelectPagoParcial,
-  onSelectPagoEfectivo
-}) => {
-  const [subVista, setSubVista] = useState<'menu' | 'input-parcial' | 'input-dos-qr'>('menu');
-  const [montoDigitalInput, setMontoDigitalInput] = useState<string>('');
-  const [montoDosQrInput, setMontoDosQrInput] = useState<string>('');
-  const [errorParcial, setErrorParcial] = useState<string>('');
-  const [errorDosQr, setErrorDosQr] = useState<string>('');
-  const inputRef = useRef<HTMLInputElement>(null);
-  const inputDosQrRef = useRef<HTMLInputElement>(null);
+const iconos: Record<MedioPago, IconName> = {
+  credito: 'building-bank',
+  transferencia: 'qrcode',
+  efectivo: 'cash'
+};
 
-  const totalNum = prefactura.saldoTotalNum || 0;
+export function ModalOpcionPago({ prefactura, montosIniciales, onClose, onContinuar }: ModalOpcionPagoProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const tituloRef = useRef<HTMLHeadingElement>(null);
+  const salidaRef = useRef<Animation | null>(null);
+  const [montos, setMontos] = useState<MontosPago>(montosIniciales ?? montosVacios);
+  const total = prefactura.saldoTotalNum;
+  const mitad = Math.floor(total / 2);
+  const diferencia = total - totalPago(montos);
+  const puedeContinuar = esDistribucionValida(montos, total);
 
-  useEffect(() => {
-    if (isOpen) {
-      setSubVista('menu');
-      const sugerenciaMitad = Math.round(totalNum / 2);
-      setMontoDigitalInput(sugerenciaMitad > 0 ? sugerenciaMitad.toString() : '');
-      setMontoDosQrInput(sugerenciaMitad > 0 ? sugerenciaMitad.toString() : '');
-      setErrorParcial('');
-      setErrorDosQr('');
-    }
-  }, [isOpen, totalNum]);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    tituloRef.current?.focus({ preventScroll: true });
+    return () => {
+      salidaRef.current?.cancel();
+      dialog?.close();
+    };
+  }, []);
 
-  useEffect(() => {
-    if (subVista === 'input-parcial') {
-      setTimeout(() => {
-        inputRef.current?.focus();
-      }, 150);
-    } else if (subVista === 'input-dos-qr') {
-      setTimeout(() => {
-        inputDosQrRef.current?.focus();
-      }, 150);
-    }
-  }, [subVista]);
-
-  if (!isOpen) return null;
-
-  const montoDigitalNum = parseInt(montoDigitalInput.replace(/\D/g, '') || '0', 10);
-  const restanteEfectivoNum = Math.max(0, totalNum - montoDigitalNum);
-
-  const montoQr1Num = parseInt(montoDosQrInput.replace(/\D/g, '') || '0', 10);
-  const montoQr2Num = Math.max(0, totalNum - montoQr1Num);
-
-  const handleMontoInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const rawVal = e.target.value.replace(/\D/g, '');
-    setMontoDigitalInput(rawVal);
-    setErrorParcial('');
-  };
-
-  const handleConfirmarParcial = () => {
-    if (montoDigitalNum <= 0) {
-      setErrorParcial('Ingresa un monto mayor a $0');
+  const salir = (accion: () => void) => {
+    if (salidaRef.current) return;
+    const dialog = dialogRef.current;
+    if (!dialog || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      accion();
       return;
     }
-    if (montoDigitalNum >= totalNum) {
-      setErrorParcial('Para pagar el total digital, elige QR Bre-B completo');
-      return;
-    }
-    onSelectPagoParcial(montoDigitalNum, restanteEfectivoNum);
+
+    const { opacity, transform } = getComputedStyle(dialog);
+    const salida = dialog.animate(
+      [{ opacity, transform }, { opacity: 0, transform: 'translateY(10px)' }],
+      { duration: 140, easing: 'ease-in', fill: 'forwards' }
+    );
+    salidaRef.current = salida;
+    dialog.dataset.saliendo = '';
+    void salida.finished.then(accion, () => {});
   };
 
-  const setMontoPreset = (monto: number) => {
-    setMontoDigitalInput(monto.toString());
-    setErrorParcial('');
-  };
-
-  const handleMontoDosQrInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const rawVal = e.target.value.replace(/\D/g, '');
-    setMontoDosQrInput(rawVal);
-    setErrorDosQr('');
-  };
-
-  const handleConfirmarDosQr = () => {
-    if (montoQr1Num <= 0) {
-      setErrorDosQr('Ingresa un monto mayor a $0');
-      return;
-    }
-    if (montoQr1Num >= totalNum) {
-      setErrorDosQr('Para pagar el total en un solo QR, elige QR Bre-B completo');
-      return;
-    }
-    onSelectPagoDosQr(montoQr1Num, montoQr2Num);
-  };
-
-  const setMontoDosQrPreset = (monto: number) => {
-    setMontoDosQrInput(monto.toString());
-    setErrorDosQr('');
+  const cambiarMonto = (medio: MedioPago, monto: number) => {
+    setMontos((actuales) => ({ ...actuales, [medio]: monto }));
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center">
-      {/* Backdrop */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        onClick={onClose}
-        className="fixed inset-0 bg-black/40 backdrop-blur-xs transition-opacity"
-      />
-
-      {/* iOS Action Sheet / Modal */}
-      <motion.div
-        initial={{ y: '100%' }}
-        animate={{ y: 0 }}
-        exit={{ y: '100%' }}
-        transition={{ type: 'spring', damping: 30, stiffness: 350 }}
-        className="w-full max-w-[430px] bg-white rounded-t-[28px] shadow-2xl relative z-10 overflow-hidden flex flex-col px-6 pt-3 pb-8"
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="opciones-pago-titulo"
+      onCancel={(event) => { event.preventDefault(); salir(onClose); }}
+      className="opciones-pago-sheet text-slate-900"
+    >
+      <form
+        className="flex h-full flex-col"
+        onSubmit={(event) => { event.preventDefault(); if (puedeContinuar) salir(() => onContinuar(montos)); }}
       >
-        {/* iOS Grabber */}
-        <div className="w-9 h-1 bg-[#d1d1d6] rounded-full mx-auto mb-4 mt-0.5" />
+        <header className="flex shrink-0 items-center justify-between gap-3 px-5 pt-4 pb-2 sm:px-6">
+          <div>
+            <h1 ref={tituloRef} id="opciones-pago-titulo" tabIndex={-1} className="text-[1.375rem] leading-tight font-extrabold tracking-tight outline-none">
+              Opciones de pago
+            </h1>
+            <p className="mt-0.5 text-sm font-medium text-slate-600">Factura #{prefactura.numeroPrefactura}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => salir(onClose)}
+            aria-label="Cerrar opciones de pago"
+            className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/80 text-slate-600 ring-1 ring-slate-200/75 ring-inset transition-colors active:bg-[#eef0fc]"
+          >
+            <Icon name="x" size={19} stroke={2.5} />
+          </button>
+        </header>
 
-        <AnimatePresence mode="wait">
-          {subVista === 'menu' ? (
-            /* ========================================================
-               VISTA 1: MENÚ DE OPCIONES (APPLE INSET GROUPED STYLE)
-               ======================================================== */
-            <motion.div
-              key="vista-menu"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              className="flex flex-col"
-            >
-              {/* iOS Navigation Header */}
-              <div className="flex items-start justify-between mb-5">
-                <div>
-                  <h3 className="text-[22px] font-bold text-black tracking-tight leading-snug">
-                    Opciones de pago
-                  </h3>
-                  <p className="text-[13px] text-[#8e8e93] font-normal mt-0.5">
-                    Factura #{prefactura.numeroPrefactura} · {prefactura.saldoTotal}
-                  </p>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-[clamp(1rem,4dvh,2.25rem)] pb-6 sm:px-6">
+          <div className="mb-6 text-center">
+            <p className="text-sm font-semibold text-slate-600">Total de la factura</p>
+            <p className="mt-0.5 text-[clamp(2rem,9vw,2.625rem)] leading-none font-extrabold tracking-tight text-[#1b2075] tabular-nums">
+              {prefactura.saldoTotal}
+            </p>
+          </div>
+          <fieldset className="min-w-0 divide-y divide-slate-100 rounded-[22px] border border-white/95 bg-white/90 px-2 shadow-[0_8px_24px_rgb(30_41_91/0.07)] sm:px-3">
+            <legend className="sr-only">Distribución del pago</legend>
+            {mediosPago.map((medio) => {
+              const marcado = mitad > 0 && montos[medio] === mitad;
+
+              return (
+                <div key={medio} className="flex items-center gap-2 px-1.5 py-2">
+                  <label className="flex min-w-0 flex-1 cursor-text items-center gap-2.5 rounded-xl px-2 py-2.5 ring-1 ring-transparent ring-inset transition-colors focus-within:bg-[#f3f5ff] focus-within:ring-[#636ccb]">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#eef0fc] text-[#2F3CB3]" aria-hidden="true">
+                      <Icon name={iconos[medio]} size={18} stroke={2.15} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs leading-tight font-semibold text-slate-700">{nombresMediosPago[medio]}</span>
+                      <span className="mt-0.5 flex items-baseline gap-0.5 text-lg leading-tight font-bold">
+                        <span aria-hidden="true">$</span>
+                        <input
+                          className="w-full min-w-0 bg-transparent text-lg leading-tight tabular-nums outline-none placeholder:text-slate-500"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          value={montos[medio] ? montos[medio].toLocaleString('es-CO') : ''}
+                          placeholder="0"
+                          onChange={(event) => {
+                            const monto = Number(event.target.value.replace(/\D/g, ''));
+                            if (Number.isSafeInteger(monto)) cambiarMonto(medio, monto);
+                          }}
+                        />
+                      </span>
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    aria-label={`50% para ${nombresMediosPago[medio]}`}
+                    aria-pressed={marcado}
+                    disabled={mitad === 0}
+                    onClick={() => cambiarMonto(medio, marcado ? 0 : mitad)}
+                    className="flex min-h-11 min-w-[3.75rem] shrink-0 cursor-pointer items-center justify-center gap-0.5 rounded-full bg-white px-2 py-1 text-sm font-semibold text-[#343d91] ring-1 ring-[#e0e4f5] ring-inset transition-colors active:bg-[#edf0ff] disabled:opacity-50 aria-pressed:bg-[#e8edff] aria-pressed:text-[#2532a1] aria-pressed:ring-[#bac5ff]"
+                  >
+                    {marcado && <Icon name="check" size={14} stroke={2.5} />}
+                    50%
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Cerrar"
-                  className="w-7 h-7 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] text-[#8e8e93] hover:text-black flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Icon name="x" size={16} stroke={2.5} />
-                </button>
-              </div>
+              );
+            })}
+          </fieldset>
+        </div>
 
-              {/* iOS Inset Grouped List (Clean, monochrome, divided rows) */}
-              <div className="bg-[#f2f2f7] rounded-2xl overflow-hidden divide-y divide-[#e5e5ea]">
-                {/* 1. Digital completo */}
-                <button
-                  type="button"
-                  onClick={onSelectPagoCompletoDigital}
-                  className="w-full py-3.5 px-4 flex items-center gap-3.5 text-left hover:bg-[#e5e5ea]/50 active:bg-[#e5e5ea] transition-colors cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center text-[#1c1c1e] shadow-2xs shrink-0">
-                    <Icon name="qrcode" size={20} stroke={2.2} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold text-black leading-tight">
-                      Pago completo por medios digitales
-                    </div>
-                    <div className="text-[12px] text-[#8e8e93] mt-0.5">
-                      QR Bre-B por {prefactura.saldoTotal}
-                    </div>
-                  </div>
-                  <Icon name="chevron-right" size={17} className="text-[#c7c7cc] shrink-0" stroke={2.5} />
-                </button>
-
-                {/* 2. Parcial: Medios digitales (varios QR) */}
-                <button
-                  type="button"
-                  onClick={() => setSubVista('input-dos-qr')}
-                  className="w-full py-3.5 px-4 flex items-center gap-3.5 text-left hover:bg-[#e5e5ea]/50 active:bg-[#e5e5ea] transition-colors cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center text-[#1c1c1e] shadow-2xs shrink-0">
-                    <Icon name="qrcode" size={20} stroke={2.2} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold text-black leading-tight">
-                      Pago parcial por medios digitales
-                    </div>
-                    <div className="text-[12px] text-[#8e8e93] mt-0.5">
-                      Dividir entre 2 códigos QR Bre-B
-                    </div>
-                  </div>
-                  <Icon name="chevron-right" size={17} className="text-[#c7c7cc] shrink-0" stroke={2.5} />
-                </button>
-
-                {/* 3. Parcial: QR + Efectivo */}
-                <button
-                  type="button"
-                  onClick={() => setSubVista('input-parcial')}
-                  className="w-full py-3.5 px-4 flex items-center gap-3.5 text-left hover:bg-[#e5e5ea]/50 active:bg-[#e5e5ea] transition-colors cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center text-[#1c1c1e] shadow-2xs shrink-0">
-                    <Icon name="arrows-split" size={20} stroke={2.2} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold text-black leading-tight">
-                      Pago parcial por medios digitales y efectivo
-                    </div>
-                    <div className="text-[12px] text-[#8e8e93] mt-0.5">
-                      Dividir entre QR Bre-B y efectivo
-                    </div>
-                  </div>
-                  <Icon name="chevron-right" size={17} className="text-[#c7c7cc] shrink-0" stroke={2.5} />
-                </button>
-
-                {/* 4. Solo efectivo */}
-                <button
-                  type="button"
-                  onClick={onSelectPagoEfectivo}
-                  className="w-full py-3.5 px-4 flex items-center gap-3.5 text-left hover:bg-[#e5e5ea]/50 active:bg-[#e5e5ea] transition-colors cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center text-[#1c1c1e] shadow-2xs shrink-0">
-                    <Icon name="cash" size={20} stroke={2.2} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold text-black leading-tight">
-                      Pago en efectivo
-                    </div>
-                    <div className="text-[12px] text-[#8e8e93] mt-0.5">
-                      Cobro total con cálculo de cambio
-                    </div>
-                  </div>
-                  <Icon name="chevron-right" size={17} className="text-[#c7c7cc] shrink-0" stroke={2.5} />
-                </button>
-              </div>
-            </motion.div>
-          ) : subVista === 'input-dos-qr' ? (
-            /* ========================================================
-               VISTA 2A: INGRESO DE MONTO PARA 2 QR DIGITALES
-               ======================================================== */
-            <motion.div
-              key="vista-input-dos-qr"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              className="flex flex-col items-center text-center"
-            >
-              {/* Barra de navegación superior */}
-              <div className="w-full flex items-center justify-between mb-2">
-                <button
-                  type="button"
-                  onClick={() => setSubVista('menu')}
-                  aria-label="Volver"
-                  className="w-7 h-7 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] text-black flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Icon name="arrow-left" size={16} stroke={2.5} />
-                </button>
-                <span className="text-[13px] font-medium text-[#8e8e93]">
-                  Pago parcial por medios digitales
-                </span>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Cerrar"
-                  className="w-7 h-7 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] text-[#8e8e93] hover:text-black flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Icon name="x" size={16} stroke={2.5} />
-                </button>
-              </div>
-
-              {/* Título de la acción */}
-              <h3 className="text-[22px] font-bold text-black tracking-tight mt-2">
-                ¿Cuánto cobrarás en el 1er QR?
-              </h3>
-              <p className="text-[13px] text-[#8e8e93] mt-0.5">
-                Total de la factura: {prefactura.saldoTotal}
-              </p>
-
-              {/* Monto Display con la tipografía por defecto del dashboard */}
-              <div className="w-full my-5 flex flex-col items-center">
-                <div className="inline-flex items-center justify-center">
-                  <span className="text-3xl sm:text-4xl font-black text-slate-900 mr-1 select-none">
-                    $
-                  </span>
-                  <input
-                    ref={inputDosQrRef}
-                    type="text"
-                    inputMode="numeric"
-                    value={montoQr1Num > 0 ? montoQr1Num.toLocaleString('es-CO') : ''}
-                    onChange={handleMontoDosQrInputChange}
-                    placeholder="0"
-                    className="text-[38px] sm:text-[44px] font-black text-slate-900 font-sans tracking-tight bg-transparent text-center outline-none w-[240px] p-0 caret-[#2F3CB3]"
-                  />
-                </div>
-
-                {/* Subtítulo limpio con el saldo restante */}
-                <p className="text-[14px] text-slate-500 font-medium mt-2">
-                  Restante en 2do QR: <strong className="font-black text-slate-900 font-sans">${montoQr2Num.toLocaleString('es-CO')}</strong>
-                </p>
-
-                {errorDosQr && (
-                  <p className="text-[13px] font-semibold text-[#ff3b30] mt-2">
-                    {errorDosQr}
-                  </p>
-                )}
-              </div>
-
-              {/* Cápsulas rápidas */}
-              <div className="flex gap-2 mb-7">
-                <button
-                  type="button"
-                  onClick={() => setMontoDosQrPreset(Math.round(totalNum * 0.5))}
-                  className="px-4 py-2 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] active:scale-95 text-[13px] font-medium text-black transition-all cursor-pointer"
-                >
-                  Mitad (${Math.round(totalNum * 0.5).toLocaleString('es-CO')})
-                </button>
-                {totalNum > 100000 && (
-                  <button
-                    type="button"
-                    onClick={() => setMontoDosQrPreset(100000)}
-                    className="px-4 py-2 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] active:scale-95 text-[13px] font-medium text-black transition-all cursor-pointer"
-                  >
-                    $100.000
-                  </button>
-                )}
-                {totalNum > 50000 && (
-                  <button
-                    type="button"
-                    onClick={() => setMontoDosQrPreset(50000)}
-                    className="px-4 py-2 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] active:scale-95 text-[13px] font-medium text-black transition-all cursor-pointer"
-                  >
-                    $50.000
-                  </button>
-                )}
-              </div>
-
-              {/* Botón Generar QR */}
-              <button
-                type="button"
-                onClick={handleConfirmarDosQr}
-                disabled={montoQr1Num <= 0 || montoQr1Num >= totalNum}
-                className="w-full h-12 rounded-full bg-[#2F3CB3] hover:bg-[#2532a1] disabled:opacity-30 disabled:pointer-events-none text-white font-semibold text-[16px] transition-all cursor-pointer flex items-center justify-center select-none active:scale-[0.98]"
-              >
-                Generar QR
-              </button>
-            </motion.div>
-          ) : (
-            /* ========================================================
-               VISTA 2B: INGRESO DE MONTO (QR + EFECTIVO)
-               ======================================================== */
-            <motion.div
-              key="vista-input-parcial"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              className="flex flex-col items-center text-center"
-            >
-              {/* Barra de navegación superior */}
-              <div className="w-full flex items-center justify-between mb-2">
-                <button
-                  type="button"
-                  onClick={() => setSubVista('menu')}
-                  aria-label="Volver"
-                  className="w-7 h-7 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] text-black flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Icon name="arrow-left" size={16} stroke={2.5} />
-                </button>
-                <span className="text-[13px] font-medium text-[#8e8e93]">
-                  Pago parcial
-                </span>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Cerrar"
-                  className="w-7 h-7 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] text-[#8e8e93] hover:text-black flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Icon name="x" size={16} stroke={2.5} />
-                </button>
-              </div>
-
-              {/* Título de la acción */}
-              <h3 className="text-[22px] font-bold text-black tracking-tight mt-2">
-                ¿Cuánto cobrarás por QR?
-              </h3>
-              <p className="text-[13px] text-[#8e8e93] mt-0.5">
-                Total de la factura: {prefactura.saldoTotal}
-              </p>
-
-              {/* Monto Display con la tipografía por defecto del dashboard (DM Sans font-black) */}
-              <div className="w-full my-6 flex flex-col items-center">
-                <div className="inline-flex items-center justify-center">
-                  <span className="text-3xl sm:text-4xl font-black text-slate-900 mr-1 select-none">
-                    $
-                  </span>
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    inputMode="numeric"
-                    value={montoDigitalNum > 0 ? montoDigitalNum.toLocaleString('es-CO') : ''}
-                    onChange={handleMontoInputChange}
-                    placeholder="0"
-                    className="text-[38px] sm:text-[44px] font-black text-slate-900 font-sans tracking-tight bg-transparent text-center outline-none w-[240px] p-0 caret-[#2F3CB3]"
-                  />
-                </div>
-
-                {/* Subtítulo limpio con el saldo restante */}
-                <p className="text-[14px] text-slate-500 font-medium mt-2">
-                  Restante en efectivo: <strong className="font-black text-slate-900 font-sans">${restanteEfectivoNum.toLocaleString('es-CO')}</strong>
-                </p>
-
-                {errorParcial && (
-                  <p className="text-[13px] font-semibold text-[#ff3b30] mt-2">
-                    {errorParcial}
-                  </p>
-                )}
-              </div>
-
-              {/* Cápsulas rápidas (Apple Capsule Buttons) */}
-              <div className="flex gap-2 mb-7">
-                <button
-                  type="button"
-                  onClick={() => setMontoPreset(Math.round(totalNum * 0.5))}
-                  className="px-4 py-2 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] active:scale-95 text-[13px] font-medium text-black transition-all cursor-pointer"
-                >
-                  Mitad (${Math.round(totalNum * 0.5).toLocaleString('es-CO')})
-                </button>
-                {totalNum > 100000 && (
-                  <button
-                    type="button"
-                    onClick={() => setMontoPreset(100000)}
-                    className="px-4 py-2 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] active:scale-95 text-[13px] font-medium text-black transition-all cursor-pointer"
-                  >
-                    $100.000
-                  </button>
-                )}
-                {totalNum > 50000 && (
-                  <button
-                    type="button"
-                    onClick={() => setMontoPreset(50000)}
-                    className="px-4 py-2 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] active:scale-95 text-[13px] font-medium text-black transition-all cursor-pointer"
-                  >
-                    $50.000
-                  </button>
-                )}
-              </div>
-
-              {/* Botón Apple Style */}
-              <button
-                type="button"
-                onClick={handleConfirmarParcial}
-                disabled={montoDigitalNum <= 0 || montoDigitalNum >= totalNum}
-                className="w-full h-12 rounded-full bg-[#2F3CB3] hover:bg-[#2532a1] disabled:opacity-30 disabled:pointer-events-none text-white font-semibold text-[16px] transition-all cursor-pointer flex items-center justify-center select-none active:scale-[0.98]"
-              >
-                Generar QR
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </motion.div>
-    </div>
+        <footer className="shrink-0 border-t border-[#e7eaf4] bg-white/90 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6">
+          <div className={`mb-2.5 flex min-h-5 items-center justify-between gap-2 text-sm font-semibold ${diferencia < 0 ? 'text-red-700' : 'text-slate-700'}`} role="status">
+            {puedeContinuar ? (
+              <span className="flex items-center gap-1.5 text-emerald-800">
+                <Icon name="circle-check" size={17} stroke={2.2} />
+                Distribución completa
+              </span>
+            ) : (
+              <>
+                <span>{diferencia < 0 ? 'Exceso asignado' : 'Pendiente por asignar'}</span>
+                <span className="shrink-0 tabular-nums">{formatearPesos(Math.abs(diferencia))}</span>
+              </>
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={!puedeContinuar}
+            className="min-h-12 w-full cursor-pointer rounded-full bg-[#2F3CB3] px-4 py-2.5 text-base font-bold text-white shadow-[0_3px_10px_rgb(47_60_179/0.22)] active:bg-[#2532a1] disabled:cursor-default disabled:bg-[#e9ecf5] disabled:text-slate-600 disabled:shadow-none"
+          >
+            Continuar
+          </button>
+        </footer>
+      </form>
+    </dialog>
   );
-};
+}

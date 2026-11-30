@@ -7,15 +7,16 @@ import TransaccionAprob from './views/transaccionAprob';
 import PagoRecibido from './views/PagoRecibido';
 import { SeleccionRutaScreen } from './pantallas/SeleccionRutaScreen/SeleccionRutaScreen';
 import { useState } from 'react';
+import { crearServicioRuta, type ServicioTransportista } from './services/transportistaService';
 
 function AccesoTransportista() {
-  const [rutaId, setRutaId] = useState<string | null>(null);
+  const [servicio, setServicio] = useState<ServicioTransportista | null>(null);
 
-  if (rutaId === null) {
-    return <SeleccionRutaScreen onContinuar={setRutaId} />;
+  if (servicio === null) {
+    return <SeleccionRutaScreen onContinuar={(rutaId) => setServicio(crearServicioRuta(rutaId))} />;
   }
 
-  return <TransportistaFlow />;
+  return <TransportistaFlow servicio={servicio} />;
 }
 function AppRoutes() {
   const { isAuthenticated } = useAuth();

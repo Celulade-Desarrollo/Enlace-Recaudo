@@ -1,51 +1,58 @@
-import React, { useState, useMemo } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Icon } from '../../components/atoms/Icon/Icon';
-import { MobileHomeBar } from '../../components/atoms/MobileHomeBar/MobileHomeBar';
-import {
-  transportistaService,
-  type TiendaRuta,
-  type ResumenRutaDetallado
-} from '../../services/transportistaService';
+import { Input } from '../../components/atoms/Input/Input';
+import type { ServicioTransportista, TiendaRuta, ResumenRutaDetallado } from '../../services/transportistaService';
+import { formatearPesos } from '../../services/productosService';
 
 interface ResumenCierreRutaScreenProps {
+  servicio: ServicioTransportista;
   onBack: () => void;
   onSelectTienda?: (tienda: TiendaRuta) => void;
   className?: string;
 }
 
+type FiltroParadas = 'todas' | 'visitadas' | 'porVisitar';
+
 export const ResumenCierreRutaScreen: React.FC<ResumenCierreRutaScreenProps> = ({
+  servicio,
   onBack,
   onSelectTienda,
   className = ''
 }) => {
   const [resumen, setResumen] = useState<ResumenRutaDetallado>(() =>
-    transportistaService.getResumenRutaDetallado()
+    servicio.getResumenRutaDetallado()
   );
-  const [filtro, setFiltro] = useState<'todas' | 'visitadas' | 'pendientes'>('todas');
+  const [verParadas, setVerParadas] = useState(false);
+  const [filtro, setFiltro] = useState<FiltroParadas>('todas');
   const [busqueda, setBusqueda] = useState('');
   const [paradaExpandida, setParadaExpandida] = useState<string | null>(null);
+  const paradasId = useId();
+  const cerrarDialogo = useRef<HTMLDialogElement>(null);
 
-  // Modales
-  const [isModalCerrarOpen, setIsModalCerrarOpen] = useState(false);
   const [isModalComprobanteOpen, setIsModalComprobanteOpen] = useState(false);
   const [observacionesInput, setObservacionesInput] = useState('');
+  const [errorCierre, setErrorCierre] = useState('');
   const [mensajeCopiado, setMensajeCopiado] = useState(false);
 
   const recargarResumen = () => {
-    setResumen(transportistaService.getResumenRutaDetallado());
+    setResumen(servicio.getResumenRutaDetallado());
   };
 
   const handleCerrarRuta = () => {
-    transportistaService.realizarCierreRuta(observacionesInput.trim() || undefined);
-    recargarResumen();
-    setIsModalCerrarOpen(false);
-    setIsModalComprobanteOpen(true);
+    try {
+      servicio.realizarCierreRuta(observacionesInput.trim() || undefined);
+      recargarResumen();
+      cerrarDialogo.current?.close();
+      setIsModalComprobanteOpen(true);
+    } catch {
+      setErrorCierre('No se pudo guardar el cierre. Intenta de nuevo.');
+    }
   };
 
   const handleReabrirRuta = () => {
     if (window.confirm('¿Deseas reabrir la ruta para continuar registrando cobranzas?')) {
-      transportistaService.reabrirRuta();
+      servicio.reabrirRuta();
       recargarResumen();
       setIsModalComprobanteOpen(false);
     }
@@ -60,6 +67,7 @@ Fecha: ${resumen.cierre?.fechaHora || 'Hoy'}
 Total Recaudado: $${resumen.totalRecaudado.toLocaleString('es-CO')}
 - Efectivo a entregar: $${resumen.totalEfectivo.toLocaleString('es-CO')}
 - Transferencias Bre-B: $${resumen.totalDigital.toLocaleString('es-CO')}
+- Crédito Banco W: ${formatearPesos(resumen.totalCredito)}
 Saldo pendiente: $${resumen.totalPendiente.toLocaleString('es-CO')}
 -------------------------------
 Clientes atendidos: ${resumen.tiendasVisitadas} de ${resumen.totalTiendas} (${resumen.porcentajeVisitadas}%)
@@ -72,73 +80,69 @@ Facturas cobradas: ${resumen.facturasCobradas} de ${resumen.facturasTotal}`;
     }
   };
 
-  const tiendasFiltradas = useMemo(() => {
-    return resumen.tiendas.filter((t) => {
-      if (filtro === 'visitadas' && t.estado !== 'visitado') return false;
-      if (filtro === 'pendientes' && t.estado !== 'pendiente') return false;
-      if (busqueda.trim()) {
-        const q = busqueda.toLowerCase();
-        const coincideNombre = t.nombre.toLowerCase().includes(q);
-        const coincideDir = t.direccion?.toLowerCase().includes(q);
-        const coincideFactura = t.facturasDetalle?.some((f) => f.numero.includes(q));
-        return coincideNombre || coincideDir || coincideFactura;
-      }
-      return true;
-    });
-  }, [resumen.tiendas, filtro, busqueda]);
+  const query = busqueda.trim().toLowerCase();
+  const tiendasFiltradas = resumen.tiendas.filter((tienda) => {
+    if (filtro === 'visitadas' && tienda.estado !== 'visitado') return false;
+    if (filtro === 'porVisitar' && tienda.estado !== 'pendiente') return false;
+    return !query || tienda.nombre.toLowerCase().includes(query)
+      || tienda.direccion?.toLowerCase().includes(query)
+      || tienda.facturasDetalle?.some((factura) => factura.numero.includes(query));
+  });
+
+  const filtros: { id: FiltroParadas; nombre: string; total: number }[] = [
+    { id: 'todas', nombre: 'Todas', total: resumen.totalTiendas },
+    { id: 'visitadas', nombre: 'Visitadas', total: resumen.tiendasVisitadas },
+    { id: 'porVisitar', nombre: 'Por visitar', total: resumen.tiendasPendientes }
+  ];
+  const mediosArqueo = [
+    { nombre: 'Efectivo a entregar', monto: resumen.totalEfectivo },
+    { nombre: 'Transferencias Bre-B', monto: resumen.totalDigital }
+  ];
+  if (resumen.totalCredito > 0) mediosArqueo.push({ nombre: 'Crédito Banco W', monto: resumen.totalCredito });
+  const cobrosEnCurso = resumen.tiendas.filter((tienda) => tienda.pagoEnCurso).length;
 
   const estaCerrada = Boolean(resumen.cierre?.cerrada);
 
   return (
-    <div className={`w-full flex-1 flex flex-col bg-white relative pb-28 font-sans ${className}`}>
-      {/* ============================================================== */}
-      {/* 1. HEADER AZUL CON ARCO CURVO (ADN VISUAL DE LA APP)           */}
-      {/* ============================================================== */}
-      <div
-        className="w-full bg-[#2F3CB3] text-white pt-3 pb-6 px-5 select-none relative shadow-xs"
+    <div className={`relative flex w-full flex-1 flex-col bg-white pb-[calc(6rem+env(safe-area-inset-bottom))] font-sans ${className}`}>
+      <header
+        className="w-full bg-[#2F3CB3] px-4 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-4 text-white"
         style={{
-          borderBottomLeftRadius: '50% 24px',
-          borderBottomRightRadius: '50% 24px'
+          borderBottomLeftRadius: '50% 16px',
+          borderBottomRightRadius: '50% 16px'
         }}
       >
-        {/* Barra superior: Volver + Título + Compartir */}
-        <div className="flex items-center justify-between pt-1 pb-2">
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onBack}
             aria-label="Volver a la ruta"
-            className="w-9 h-9 rounded-full border border-white/90 flex items-center justify-center text-white hover:bg-white/15 active:scale-95 transition-all cursor-pointer shrink-0"
+            className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/12 active:bg-white/20"
           >
             <Icon name="arrow-left" size={19} stroke={2.5} />
           </button>
 
-          <h1 className="text-base sm:text-lg font-bold text-white tracking-wide text-center px-2">
-            Cierre de Ruta
+          <h1 className="text-center text-base font-bold tracking-tight sm:text-lg">
+            Resumen de ruta
           </h1>
 
           <button
             type="button"
             onClick={handleCompartirResumen}
             aria-label="Compartir resumen"
-            className="w-9 h-9 rounded-full border border-white/90 flex items-center justify-center text-white hover:bg-white/15 active:scale-95 transition-all cursor-pointer shrink-0"
+            className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/12 active:bg-white/20"
           >
             <Icon name="share" size={18} stroke={2.2} />
           </button>
         </div>
 
-        {/* Total Recaudado Grande */}
-        <div className="flex flex-col items-center justify-center pt-1 pb-1 text-center">
-          <span className="text-xs font-normal text-blue-100 tracking-wide">
-            Total recaudado hoy
-          </span>
-          <h2 className="text-[34px] sm:text-[38px] font-black text-white tracking-tight mt-0.5">
-            ${resumen.totalRecaudado.toLocaleString('es-CO')}
-          </h2>
-          <span className="text-xs text-blue-200 mt-0.5 font-medium">
-            {resumen.tiendasVisitadas} de {resumen.totalTiendas} clientes visitados ({resumen.porcentajeVisitadas}%)
-          </span>
+        <div className="mt-1 text-center">
+          <p className="text-sm text-blue-100">Total recaudado hoy</p>
+          <p className="mt-0.5 text-[2.125rem] leading-tight font-extrabold tracking-tight tabular-nums">
+            {formatearPesos(resumen.totalRecaudado)}
+          </p>
         </div>
-      </div>
+      </header>
 
       {/* Alerta flotante copiado */}
       <AnimatePresence>
@@ -155,292 +159,161 @@ Facturas cobradas: ${resumen.facturasCobradas} de ${resumen.facturasTotal}`;
         )}
       </AnimatePresence>
 
-      {/* ============================================================== */}
-      {/* 2. CONTENIDO PRINCIPAL FLUIDO (ESTILO RECIBO / MOBILE NATIVE)  */}
-      {/* ============================================================== */}
-      <div className="px-5 py-4 flex flex-col gap-4">
-        {/* Sección de Arqueo de Valores */}
-        <div className="flex flex-col gap-2">
-          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider px-0.5">
-            Arqueo de Liquidación
-          </h3>
-
-          <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-[0_2px_8px_rgba(0,0,0,0.04)] flex flex-col gap-3">
-            {/* Fila 1: Efectivo Físico */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-[#EBF0FF] text-[#2F3CB3] flex items-center justify-center shrink-0 border border-blue-100/60">
-                  <Icon name="cash" size={20} stroke={2} />
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-sm font-bold text-slate-900 leading-snug">
-                    Efectivo en mano
-                  </span>
-                  <span className="text-xs text-slate-400">
-                    Billetes para entregar en caja
-                  </span>
-                </div>
+      <main className="flex flex-col gap-4 px-4 py-4 sm:px-5">
+        <section aria-labelledby="arqueo-titulo">
+          <h2 id="arqueo-titulo" className="mb-2 px-1 text-sm font-bold text-slate-900">Arqueo</h2>
+          <dl className="divide-y divide-slate-200 rounded-2xl bg-[#f2f2f7] px-4 text-sm">
+            {mediosArqueo.map(({ nombre, monto }) => (
+              <div key={nombre} className="flex min-h-11 items-center justify-between gap-3 py-2">
+                <dt className="font-medium text-slate-700">{nombre}</dt>
+                <dd className="shrink-0 font-bold text-slate-900 tabular-nums">{formatearPesos(monto)}</dd>
               </div>
-              <span className="text-base font-extrabold text-slate-900 shrink-0">
-                ${resumen.totalEfectivo.toLocaleString('es-CO')}
-              </span>
+            ))}
+            <div className="flex min-h-11 items-center justify-between gap-3 py-2">
+              <dt className="font-semibold text-slate-800">Saldo pendiente</dt>
+              <dd className={`shrink-0 font-bold tabular-nums ${resumen.totalPendiente > 0 ? 'text-amber-800' : 'text-slate-900'}`}>
+                {formatearPesos(resumen.totalPendiente)}
+              </dd>
             </div>
+          </dl>
+        </section>
 
-            <div className="w-full h-px bg-slate-100" />
-
-            {/* Fila 2: Digital Bre-B */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-[#EBF0FF] text-[#2F3CB3] flex items-center justify-center shrink-0 border border-blue-100/60">
-                  <Icon name="qrcode" size={20} stroke={2} />
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-sm font-bold text-slate-900 leading-snug">
-                    Transferencias Bre-B
-                  </span>
-                  <span className="text-xs text-slate-400">
-                    Acreditado en cuenta bancaria
-                  </span>
-                </div>
-              </div>
-              <span className="text-base font-extrabold text-slate-900 shrink-0">
-                ${resumen.totalDigital.toLocaleString('es-CO')}
-              </span>
-            </div>
-
-            <div className="w-full h-px bg-slate-100" />
-
-            {/* Fila 3: Saldo Pendiente */}
-            <div className="flex items-center justify-between text-xs pt-0.5">
-              <span className="text-slate-500 font-medium">
-                Saldo pendiente por recaudar:
-              </span>
-              <span className="font-bold text-amber-600 text-sm">
-                ${resumen.totalPendiente.toLocaleString('es-CO')}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Sección de Detalle de Rutas y Comercios */}
-        <div className="flex flex-col gap-3 mt-1">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider px-0.5">
-              Detalle de Paradas ({resumen.totalTiendas})
-            </h3>
-            <span className="text-xs text-slate-500">
-              {resumen.facturasCobradas} de {resumen.facturasTotal} facturas
-            </span>
-          </div>
-
-          {/* Toggle Pills idénticos a los del Home */}
-          <div className="grid grid-cols-3 gap-2">
+        <section className="rounded-2xl border border-slate-200">
+          <h2>
             <button
               type="button"
-              onClick={() => setFiltro('todas')}
-              className={`py-2 px-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                filtro === 'todas'
-                  ? 'bg-[#2F3CB3] text-white shadow-xs'
-                  : 'bg-[#F1F3F7] text-slate-700 hover:bg-slate-200'
-              }`}
+              aria-expanded={verParadas}
+              aria-controls={paradasId}
+              onClick={() => setVerParadas((visible) => !visible)}
+              className="flex min-h-14 w-full cursor-pointer items-center gap-2.5 rounded-2xl px-4 py-2 text-left active:bg-slate-50"
             >
-              Todas ({resumen.totalTiendas})
+              <span className="flex-1 text-sm font-bold text-slate-900">
+                {verParadas ? 'Paradas' : 'Ver paradas'}
+              </span>
+              <span className="text-right text-sm font-medium text-slate-600">{resumen.tiendasPendientes} por visitar</span>
+              <Icon name="chevron-right" size={17} className={`shrink-0 text-slate-600 ${verParadas ? 'rotate-90' : ''}`} />
             </button>
-            <button
-              type="button"
-              onClick={() => setFiltro('visitadas')}
-              className={`py-2 px-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                filtro === 'visitadas'
-                  ? 'bg-[#2F3CB3] text-white shadow-xs'
-                  : 'bg-[#F1F3F7] text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              Cobradas ({resumen.tiendasVisitadas})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFiltro('pendientes')}
-              className={`py-2 px-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                filtro === 'pendientes'
-                  ? 'bg-[#2F3CB3] text-white shadow-xs'
-                  : 'bg-[#F1F3F7] text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              Pendientes ({resumen.tiendasPendientes})
-            </button>
-          </div>
+          </h2>
 
-          {/* Buscador idéntico al SearchBar del Home */}
-          <div className="relative w-full">
-            <input
-              type="text"
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar comercio o dirección..."
-              className="w-full bg-[#F1F3F7] border border-transparent rounded-full py-2.5 pl-10 pr-9 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:bg-white focus:border-[#2F3CB3] transition-all"
-            />
-            <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
-              <Icon name="search" size={17} stroke={2} />
-            </div>
-            {busqueda && (
-              <button
-                type="button"
-                onClick={() => setBusqueda('')}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <Icon name="x" size={15} stroke={2.5} />
-              </button>
-            )}
-          </div>
-
-          {/* Lista de comercios idéntica a TiendaRutaCard de la app */}
-          <div className="flex flex-col gap-2.5 mt-1">
-            {tiendasFiltradas.length === 0 ? (
-              <div className="text-center py-8 bg-white rounded-2xl border border-dashed border-slate-200 p-4">
-                <p className="text-sm text-slate-500 font-medium">
-                  No hay comercios que coincidan con la búsqueda.
-                </p>
-              </div>
-            ) : (
-              tiendasFiltradas.map((tienda) => {
-                const isVisitado = tienda.estado === 'visitado';
-                const expandida = paradaExpandida === tienda.id;
-
-                return (
-                  <motion.div
-                    key={tienda.id}
-                    layout
-                    className="bg-white rounded-2xl border border-slate-100 shadow-[0_2px_8px_rgba(0,0,0,0.04)] hover:border-slate-200 transition-all overflow-hidden"
+          <div id={paradasId} hidden={!verParadas}>
+            <div className="flex flex-col gap-3 border-t border-slate-200 px-3 py-3">
+              <p className="px-1 text-sm text-slate-600">{resumen.facturasCobradas} de {resumen.facturasTotal} facturas cobradas</p>
+              <div role="group" aria-label="Filtrar paradas por visita" className="grid grid-cols-3 gap-1 rounded-xl bg-[#f2f2f7] p-1">
+                {filtros.map(({ id, nombre, total }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={filtro === id}
+                    onClick={() => setFiltro(id)}
+                    className="min-h-11 cursor-pointer rounded-lg px-1 py-1 text-xs leading-tight font-semibold text-slate-700 aria-pressed:bg-white aria-pressed:text-[#2532a1] aria-pressed:shadow-xs"
                   >
-                    <div
-                      onClick={() => setParadaExpandida(expandida ? null : tienda.id)}
-                      className="p-4 flex items-center justify-between cursor-pointer select-none"
-                    >
-                      <div className="flex items-center gap-3.5 min-w-0 pr-2">
-                        <div className="w-12 h-12 rounded-full bg-[#EBF0FF] text-[#2F3CB3] flex items-center justify-center shrink-0 border border-blue-100/60">
-                          <Icon name="building-store" size={24} stroke={2} />
-                        </div>
+                    {nombre} <span className="whitespace-nowrap">({total})</span>
+                  </button>
+                ))}
+              </div>
+              <Input
+                type="search"
+                aria-label="Buscar comercio, dirección o factura"
+                value={busqueda}
+                onChange={(event) => setBusqueda(event.target.value)}
+                placeholder="Buscar paradas"
+                icon={<Icon name="search" size={18} />}
+                className="placeholder:text-slate-600"
+              />
+            </div>
 
-                        <div className="flex flex-col min-w-0">
-                          <h4 className="text-[15px] font-bold text-slate-900 truncate leading-snug tracking-tight">
-                            {tienda.nombre}
-                          </h4>
-                          <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-0.5">
-                            <span
-                              className={`w-2 h-2 rounded-full ${
-                                isVisitado ? 'bg-emerald-500' : 'bg-amber-500'
-                              }`}
-                            />
-                            <span>
-                              {isVisitado
-                                ? `Visitado ${tienda.horaVisita || '10:00'}`
-                                : 'Pendiente'}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
+            {tiendasFiltradas.length === 0 ? (
+              <p role="status" className="border-t border-slate-200 px-4 py-5 text-center text-sm text-slate-600">
+                {query
+                  ? 'No hay paradas que coincidan con la búsqueda.'
+                  : filtro === 'visitadas' ? 'Aún no hay paradas visitadas.' : 'No quedan paradas por visitar.'}
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-200 border-t border-slate-200">
+                {tiendasFiltradas.map((tienda) => {
+                  const visitada = tienda.estado === 'visitado';
+                  const expandida = paradaExpandida === tienda.id;
+                  const detalleId = `${paradasId}-${tienda.id}`;
+                  const puedeCobrar = !estaCerrada && onSelectTienda
+                    && (!visitada || tienda.facturasDetalle?.some((factura) => factura.estado === 'pendiente'));
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="flex flex-col items-end text-right">
-                          <span className="text-[11px] text-slate-400 font-normal">
-                            {isVisitado ? 'Recaudado' : 'Saldo Total'}
+                  return (
+                    <li key={tienda.id}>
+                      <button
+                        type="button"
+                        aria-expanded={expandida}
+                        aria-controls={detalleId}
+                        onClick={() => setParadaExpandida(expandida ? null : tienda.id)}
+                        className="flex min-h-16 w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left active:bg-slate-50 sm:px-4"
+                      >
+                        <span className="min-w-0">
+                          <span className="block text-sm leading-snug font-bold text-slate-900">{tienda.nombre}</span>
+                          <span className="mt-0.5 block text-xs text-slate-600">
+                            {visitada ? ['Visitada', tienda.horaVisita].filter(Boolean).join(' · ') : 'Por visitar'}
                           </span>
-                          <span className="text-base sm:text-[17px] font-extrabold text-slate-900 tracking-tight leading-snug mt-0.5">
-                            {isVisitado ? (tienda.recaudado || tienda.saldoTotal) : tienda.saldoTotal}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <span className="text-right">
+                            <span className="block text-xs text-slate-600">{tienda.recaudado ? 'Recaudado' : 'Saldo total'}</span>
+                            <span className="block text-sm font-bold text-slate-900 tabular-nums">{tienda.recaudado ?? tienda.saldoTotal}</span>
                           </span>
-                        </div>
+                          <Icon name="chevron-right" size={16} className={`text-slate-600 ${expandida ? 'rotate-90' : ''}`} />
+                        </span>
+                      </button>
 
-                        <div className="text-[#1B2075] pl-1">
-                          <Icon
-                            name={expandida ? 'minus' : 'chevron-right'}
-                            size={18}
-                            stroke={2.5}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Desglose Expandible */}
-                    <AnimatePresence>
-                      {expandida && (
-                        <motion.div
-                          initial={{ height: 0, opacity: 0 }}
-                          animate={{ height: 'auto', opacity: 1 }}
-                          exit={{ height: 0, opacity: 0 }}
-                          transition={{ duration: 0.16 }}
-                          className="px-4 pb-4 pt-1 border-t border-slate-100 bg-slate-50/60 flex flex-col gap-2.5 text-xs"
-                        >
-                          <div className="flex items-center justify-between text-slate-500 pt-1 text-xs">
-                            <span>{tienda.direccion || 'Medellín, Antioquia'}</span>
-                            <span>Tel: {tienda.telefono || '300 000 0000'}</span>
-                          </div>
-
-                          {isVisitado && (
-                            <div className="flex items-center justify-between py-2 px-3 bg-white rounded-xl border border-slate-100">
-                              <span className="text-slate-600 font-medium">Medio de pago:</span>
-                              <span className="font-bold text-slate-900">
-                                {tienda.metodoPago || 'QR Bre-B'}
+                      <div id={detalleId} hidden={!expandida} className="border-t border-slate-200 bg-slate-50 px-3 py-3 text-sm sm:px-4">
+                        {(tienda.direccion || tienda.telefono) && (
+                          <p className="mb-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-slate-600">
+                            {tienda.direccion && <span>{tienda.direccion}</span>}
+                            {tienda.telefono && <span>Tel. {tienda.telefono}</span>}
+                          </p>
+                        )}
+                        {tienda.metodoPago && (
+                          <p className="mb-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-slate-600">
+                            <span>Medios registrados</span>
+                            <strong className="text-slate-800">{tienda.metodoPago}</strong>
+                          </p>
+                        )}
+                        <h3 className="mb-1 text-xs font-bold text-slate-700">Facturas asociadas</h3>
+                        <ul className="divide-y divide-slate-200 rounded-xl bg-white px-3">
+                          {tienda.facturasDetalle?.length ? tienda.facturasDetalle.map((factura) => (
+                            <li key={factura.numero} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-2 text-xs">
+                              <span className="font-medium text-slate-800">Factura #{factura.numero}</span>
+                              <span className="flex flex-wrap gap-x-2 gap-y-1">
+                                <strong className="text-slate-900 tabular-nums">{factura.saldo}</strong>
+                                <span className={factura.estado === 'cobrada' ? 'font-semibold text-emerald-800' : 'font-semibold text-amber-800'}>
+                                  {factura.estado === 'cobrada' ? 'Cobrada' : 'Pendiente'}
+                                </span>
                               </span>
-                            </div>
+                            </li>
+                          )) : (
+                            <li className="flex justify-between gap-2 py-2 text-xs text-slate-700">
+                              <span>Factura principal</span>
+                              <strong className="text-slate-900">{tienda.saldoTotal}</strong>
+                            </li>
                           )}
+                        </ul>
 
-                          {/* Facturas */}
-                          <div className="flex flex-col gap-1.5">
-                            <span className="font-bold text-slate-700 text-[11px]">Facturas asociadas:</span>
-                            {tienda.facturasDetalle && tienda.facturasDetalle.length > 0 ? (
-                              tienda.facturasDetalle.map((fac) => (
-                                <div
-                                  key={fac.numero}
-                                  className="flex items-center justify-between py-1.5 px-3 bg-white rounded-xl border border-slate-100 text-xs"
-                                >
-                                  <span className="font-medium text-slate-800">Factura #{fac.numero}</span>
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-bold text-slate-900">{fac.saldo}</span>
-                                    <span
-                                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                        isVisitado || fac.estado === 'cobrada'
-                                          ? 'bg-emerald-50 text-emerald-700'
-                                          : 'bg-amber-50 text-amber-700'
-                                      }`}
-                                    >
-                                      {isVisitado || fac.estado === 'cobrada' ? 'Cobrada' : 'Pendiente'}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))
-                            ) : (
-                              <div className="flex items-center justify-between py-1.5 px-3 bg-white rounded-xl border border-slate-100 text-xs">
-                                <span className="font-medium text-slate-800">Factura Principal</span>
-                                <span className="font-bold text-slate-900">{tienda.saldoTotal}</span>
-                              </div>
-                            )}
-                          </div>
-
-                          {!isVisitado && onSelectTienda && (
-                            <button
-                              type="button"
-                              onClick={() => onSelectTienda(tienda)}
-                              className="w-full mt-1 py-2.5 rounded-full bg-[#2F3CB3] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer active:scale-98 transition-all"
-                            >
-                              <span>Cobrar esta factura</span>
-                              <Icon name="chevron-right" size={16} stroke={2.5} />
-                            </button>
-                          )}
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </motion.div>
-                );
-              })
+                        {puedeCobrar && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectTienda(tienda)}
+                            className="mt-2 min-h-11 w-full cursor-pointer rounded-full bg-[#eef0fc] px-3 text-sm font-bold text-[#2532a1] active:bg-blue-100"
+                          >
+                            {tienda.pagoEnCurso ? 'Continuar cobro' : 'Cobrar factura'}
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
-        </div>
-      </div>
+        </section>
+      </main>
 
-      {/* ============================================================== */}
-      {/* 3. BARRA INFERIOR FIJA CON EL BOTÓN DE ACCIÓN (MOBILE STICKY) */}
-      {/* ============================================================== */}
-      <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] bg-white/95 backdrop-blur-md border-t border-slate-100 px-5 pt-3 pb-6 z-30 flex flex-col gap-1.5 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
+      <footer className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:px-5">
         {estaCerrada ? (
           <div className="flex items-center gap-2">
             <button
@@ -463,99 +336,89 @@ Facturas cobradas: ${resumen.facturasCobradas} de ${resumen.facturasTotal}`;
           <motion.button
             type="button"
             whileTap={{ scale: 0.98 }}
-            onClick={() => setIsModalCerrarOpen(true)}
-            className="w-full h-12 rounded-full bg-[#2F3CB3] hover:bg-[#2532a1] text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 active:scale-98 transition-all cursor-pointer select-none"
+            onClick={() => {
+              recargarResumen();
+              setErrorCierre('');
+              cerrarDialogo.current?.showModal();
+              cerrarDialogo.current?.querySelector<HTMLElement>('h2')?.focus();
+            }}
+            className="flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#2F3CB3] px-4 py-2 text-sm font-bold text-white active:bg-[#2532a1]"
           >
             <Icon name="lock" size={18} stroke={2.2} />
-            <span>Cerrar Ruta del Día</span>
+            <span>Cerrar ruta</span>
           </motion.button>
         )}
-      </div>
+      </footer>
 
-      <MobileHomeBar theme="dark" />
+      <dialog
+        ref={cerrarDialogo}
+        aria-labelledby="confirmar-cierre-titulo"
+        className="fixed inset-x-0 top-auto bottom-0 mx-auto mb-0 max-h-[calc(100dvh-1rem)] w-full max-w-[430px] overflow-y-auto overscroll-contain rounded-t-3xl bg-white text-slate-900 shadow-xl backdrop:bg-slate-950/45"
+      >
+        <div className="px-5 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          <h2 id="confirmar-cierre-titulo" tabIndex={-1} className="mb-3 text-xl font-extrabold tracking-tight focus:outline-none">
+            Confirmar cierre de ruta
+          </h2>
 
-      {/* ============================================================== */}
-      {/* MODAL 1: CONFIRMAR CIERRE DIARIO (SHEET NATIVO)                */}
-      {/* ============================================================== */}
-      <AnimatePresence>
-        {isModalCerrarOpen && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsModalCerrarOpen(false)}
-              className="fixed inset-0 bg-black/40 backdrop-blur-xs"
-            />
+          <dl className="divide-y divide-slate-200 rounded-2xl bg-[#f2f2f7] px-3 text-sm">
+            {mediosArqueo.map(({ nombre, monto }) => (
+              <div key={nombre} className="flex justify-between gap-3 py-2">
+                <dt className="text-slate-700">{nombre}</dt>
+                <dd className="shrink-0 font-semibold tabular-nums">{formatearPesos(monto)}</dd>
+              </div>
+            ))}
+            <div className="flex justify-between gap-3 py-2 font-bold">
+              <dt>Total recaudado</dt>
+              <dd className="shrink-0 tabular-nums">{formatearPesos(resumen.totalRecaudado)}</dd>
+            </div>
+          </dl>
 
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', damping: 30, stiffness: 350 }}
-              className="w-full max-w-[430px] bg-white rounded-t-[28px] shadow-2xl relative z-10 overflow-hidden flex flex-col px-6 pt-3 pb-8"
-            >
-              <div className="w-9 h-1 bg-[#D1D1D6] rounded-full mx-auto mb-4" />
-
-              <h3 className="text-xl font-bold text-slate-900 tracking-tight text-center mb-1">
-                ¿Deseas cerrar la ruta de hoy?
-              </h3>
-              <p className="text-xs text-slate-500 text-center mb-5">
-                Se generará el comprobante oficial de entrega de valores.
+          <div className={`mt-3 rounded-2xl px-3 py-2.5 ${resumen.totalPendiente > 0 ? 'bg-amber-50 text-amber-950' : 'bg-slate-50 text-slate-800'}`}>
+            <p className="flex justify-between gap-3 text-sm font-bold">
+              <span>Saldo pendiente</span>
+              <span className="shrink-0 tabular-nums">{formatearPesos(resumen.totalPendiente)}</span>
+            </p>
+            <p className="mt-1 text-xs">
+              {resumen.facturasPendientes} {resumen.facturasPendientes === 1 ? 'factura pendiente' : 'facturas pendientes'}
+              {' · '}
+              {resumen.tiendasPendientes} {resumen.tiendasPendientes === 1 ? 'parada por visitar' : 'paradas por visitar'}
+            </p>
+            {cobrosEnCurso > 0 && (
+              <p className="mt-1 text-xs font-semibold">
+                {cobrosEnCurso} {cobrosEnCurso === 1 ? 'cobro iniciado sin terminar' : 'cobros iniciados sin terminar'}
               </p>
-
-              <div className="w-full flex flex-col text-xs border-t border-dashed border-slate-200 pt-2 mb-4">
-                <div className="flex justify-between py-2 border-b border-dashed border-slate-200">
-                  <span className="text-slate-600 font-medium">Efectivo a entregar:</span>
-                  <span className="font-bold text-slate-900 text-sm">
-                    ${resumen.totalEfectivo.toLocaleString('es-CO')}
-                  </span>
-                </div>
-                <div className="flex justify-between py-2 border-b border-dashed border-slate-200">
-                  <span className="text-slate-600 font-medium">Transferencias Bre-B:</span>
-                  <span className="font-bold text-slate-900 text-sm">
-                    ${resumen.totalDigital.toLocaleString('es-CO')}
-                  </span>
-                </div>
-                <div className="flex justify-between py-2.5 font-black text-slate-900 text-base">
-                  <span>Total Liquidado:</span>
-                  <span className="text-[#2F3CB3]">${resumen.totalRecaudado.toLocaleString('es-CO')}</span>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-1.5 mb-5">
-                <label className="text-xs font-semibold text-slate-700">
-                  Observaciones (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={observacionesInput}
-                  onChange={(e) => setObservacionesInput(e.target.value)}
-                  placeholder="Ej: Jornada finalizada con éxito"
-                  className="w-full bg-[#F1F3F7] rounded-xl px-3 py-2.5 text-xs text-slate-900 focus:outline-hidden focus:bg-white focus:border-[#2F3CB3] border border-transparent"
-                />
-              </div>
-
-              <div className="flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setIsModalCerrarOpen(false)}
-                  className="flex-1 h-12 rounded-full border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCerrarRuta}
-                  className="flex-1 h-12 rounded-full bg-[#2F3CB3] hover:bg-[#2532a1] text-white text-xs font-bold shadow-md cursor-pointer"
-                >
-                  Confirmar y Cerrar
-                </button>
-              </div>
-            </motion.div>
+            )}
           </div>
-        )}
-      </AnimatePresence>
+
+          <label className="mt-3 flex flex-col gap-1.5 text-sm font-semibold text-slate-700">
+            Observaciones (opcional)
+            <Input
+              type="text"
+              value={observacionesInput}
+              onChange={(event) => setObservacionesInput(event.target.value)}
+            />
+          </label>
+
+          {errorCierre && <p role="alert" className="mt-3 text-sm font-semibold text-red-700">{errorCierre}</p>}
+
+          <div className="mt-4 flex gap-2.5">
+            <button
+              type="button"
+              onClick={() => cerrarDialogo.current?.close()}
+              className="min-h-11 flex-1 cursor-pointer rounded-full bg-slate-100 px-2 py-2 text-sm font-bold text-slate-700 active:bg-slate-200"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={handleCerrarRuta}
+              className="min-h-11 flex-1 cursor-pointer rounded-full bg-[#2F3CB3] px-2 py-2 text-sm font-bold text-white active:bg-[#2532a1]"
+            >
+              Confirmar cierre
+            </button>
+          </div>
+        </div>
+      </dialog>
 
       {/* ============================================================== */}
       {/* MODAL 2: COMPROBANTE OFICIAL (DIENTES DE SIERRA IDÉNTICO APP) */}
@@ -637,6 +500,12 @@ Facturas cobradas: ${resumen.facturasCobradas} de ${resumen.facturasTotal}`;
                     <span className="font-bold text-slate-900 text-left">Transferencias Bre-B</span>
                     <span className="text-slate-800 font-bold text-right">${resumen.totalDigital.toLocaleString('es-CO')}</span>
                   </div>
+                  {resumen.totalCredito > 0 && (
+                    <div className="flex justify-between border-b border-dashed border-slate-200 py-2">
+                      <span className="font-bold text-slate-900">Crédito Banco W</span>
+                      <strong className="text-slate-800">{formatearPesos(resumen.totalCredito)}</strong>
+                    </div>
+                  )}
                   <div className="flex justify-between py-2 border-b border-dashed border-slate-200">
                     <span className="font-bold text-slate-900 text-left">Fecha y Hora</span>
                     <span className="text-slate-800 font-medium text-right">{resumen.cierre?.fechaHora}</span>

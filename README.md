@@ -215,8 +215,18 @@ En [`InicioScreen.tsx`](file:///c:/proyectos/enlacecrm_nuevo/src/pantallas/Inici
 Al elegir una prefactura se abre su detalle desde abajo. Al tocar un producto,
 el editor inferior permite cambiar la cantidad, eliminar y deshacer. Los
 subtotales y el total se actualizan en vivo; Cancelar descarta la edición del
-producto. Generar Factura guarda el detalle y el nuevo saldo en `localStorage`
-y abre las cuatro opciones de pago con el monto actualizado.
+producto. Continuar guarda el detalle y el nuevo saldo en `localStorage` y abre
+el selector de pago a pantalla completa.
+
+El selector permite distribuir el total entre Crédito Banco W, transferencia
+Bre-B y efectivo. El atajo del 50% usa el total de la factura en pesos enteros.
+Una vez asignado todo el saldo, se confirman los medios con monto en ese orden.
+El crédito Banco W y el QR de transferencia son de simulación.
+
+La ruta, los cobros y el cierre se guardan por ruta seleccionada y fecha de
+Colombia. Una jornada nueva empieza con cero visitas y cero recaudo. Cada
+confirmación se guarda de inmediato. Si se sale de un pago dividido, al volver
+a abrir la tienda se muestra el siguiente medio por confirmar.
 
 `productosService.ts` contiene ejemplos que conservan los saldos iniciales.
 Los precios y las cantidades son de demostración. Las cuatro fotografías son

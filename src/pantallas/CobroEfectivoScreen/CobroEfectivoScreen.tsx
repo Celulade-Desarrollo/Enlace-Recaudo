@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { MobileHomeBar } from '../../components/atoms/MobileHomeBar/MobileHomeBar';
 import { Icon } from '../../components/atoms/Icon/Icon';
-import type { PrefacturaCliente } from '../../services/transportistaService';
 
 export interface DetallesConfirmacionEfectivo {
   montoRecibido: number;
@@ -10,26 +9,23 @@ export interface DetallesConfirmacionEfectivo {
 }
 
 interface CobroEfectivoScreenProps {
-  prefactura: PrefacturaCliente;
   montoACobrar: number;
-  esParcial?: boolean;
-  montoDigitalPagado?: number;
+  numeroPaso: number;
+  totalPasos: number;
   onBack: () => void;
   onConfirmarPago: (detalles: DetallesConfirmacionEfectivo) => void;
   className?: string;
 }
 
 export const CobroEfectivoScreen: React.FC<CobroEfectivoScreenProps> = ({
-  prefactura: _prefactura,
   montoACobrar,
-  esParcial = false,
-  montoDigitalPagado: _montoDigitalPagado = 0,
+  numeroPaso,
+  totalPasos,
   onBack,
   onConfirmarPago,
   className = ''
 }) => {
   const [montoRecibidoInput, setMontoRecibidoInput] = useState<string>('');
-  const [procesando, setProcesando] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -39,7 +35,7 @@ export const CobroEfectivoScreen: React.FC<CobroEfectivoScreenProps> = ({
   const montoRecibidoNum = parseInt(montoRecibidoInput.replace(/\D/g, '') || '0', 10);
   const cambio = Math.max(0, montoRecibidoNum - montoACobrar);
   const faltante = Math.max(0, montoACobrar - montoRecibidoNum);
-  const estaCompleto = montoRecibidoNum >= montoACobrar;
+  const estaCompleto = Number.isSafeInteger(montoRecibidoNum) && montoRecibidoNum >= montoACobrar;
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value.replace(/\D/g, '');
@@ -52,15 +48,7 @@ export const CobroEfectivoScreen: React.FC<CobroEfectivoScreenProps> = ({
 
   const handleConfirmar = () => {
     if (!estaCompleto) return;
-    setProcesando(true);
-    setTimeout(() => {
-      setProcesando(false);
-      onConfirmarPago({
-        montoRecibido: montoRecibidoNum,
-        cambio,
-        montoCobrado: montoACobrar
-      });
-    }, 400);
+    onConfirmarPago({ montoRecibido: montoRecibidoNum, cambio, montoCobrado: montoACobrar });
   };
 
   const sugerenciasBilletes = [
@@ -87,7 +75,7 @@ export const CobroEfectivoScreen: React.FC<CobroEfectivoScreenProps> = ({
           </button>
 
           <h2 className="text-base sm:text-lg font-bold text-white tracking-wide text-center truncate px-2">
-            {esParcial ? 'Saldo en Efectivo' : 'Cobro en Efectivo'}
+            Cobro en Efectivo
           </h2>
 
           <div className="w-9 shrink-0 pointer-events-none" />
@@ -97,9 +85,9 @@ export const CobroEfectivoScreen: React.FC<CobroEfectivoScreenProps> = ({
       {/* Contenido Apple Style */}
       <main className="flex-1 flex flex-col items-center justify-between px-6 pt-7 pb-4 text-center">
         <div className="w-full flex flex-col items-center">
-          {esParcial && (
-            <span className="text-[12px] font-semibold text-[#8e8e93] uppercase tracking-wider mb-1">
-              Paso 2 · Saldo restante
+          {totalPasos > 1 && (
+            <span className="mb-1 text-xs font-semibold text-slate-600">
+              Paso {numeroPaso} de {totalPasos}
             </span>
           )}
 
@@ -181,10 +169,10 @@ export const CobroEfectivoScreen: React.FC<CobroEfectivoScreenProps> = ({
           <button
             type="button"
             onClick={handleConfirmar}
-            disabled={!estaCompleto || procesando}
+            disabled={!estaCompleto}
             className="w-full h-12 rounded-full bg-[#2F3CB3] hover:bg-[#2532a1] disabled:opacity-30 disabled:pointer-events-none text-white font-semibold text-[16px] transition-all cursor-pointer flex items-center justify-center select-none active:scale-[0.98]"
           >
-            {procesando ? 'Confirmando...' : 'Confirmar cobro'}
+            Confirmar cobro
           </button>
         </div>
       </main>

@@ -33,10 +33,8 @@ function crearEntorno() {
     );
     return modulo.exports;
   }
-  return {
-    servicio: cargar('src/services/transportistaService.ts').transportistaService,
-    datos
-  };
+  const { transportistaService, crearServicioRuta } = cargar('src/services/transportistaService.ts');
+  return { servicio: transportistaService, crearServicioRuta, datos };
 }
 
 test('el resumen de ruta inicial calcula correctamente totales, efectivo y digital', () => {
@@ -89,5 +87,60 @@ test('realizar cierre de ruta guarda acta con folio y permite reabrir', () => {
   servicio.reabrirRuta();
   assert.equal(servicio.getCierreRuta(), null);
   assert.equal(servicio.getResumenRutaDetallado().cierre, null);
+});
+
+test('una ruta nueva empieza sin visitas ni cobros y conserva el saldo asignado', () => {
+  const { crearServicioRuta } = crearEntorno();
+  const ruta = crearServicioRuta('ruta-1');
+  const resumen = ruta.getResumenRutaDetallado();
+
+  assert.equal(resumen.totalTiendas, 16);
+  assert.equal(resumen.tiendasVisitadas, 0);
+  assert.equal(resumen.tiendasPendientes, 16);
+  assert.equal(resumen.totalRecaudado, 0);
+  assert.equal(resumen.totalPendiente, 11459245);
+  assert.equal(resumen.facturasCobradas, 0);
+});
+
+test('un pago se confirma por etapas, se puede retomar y no se registra dos veces', () => {
+  const { crearServicioRuta } = crearEntorno();
+  const fecha = new Date('2026-11-27T15:00:00Z');
+  const ruta = crearServicioRuta('ruta-1', fecha);
+  const [factura, siguienteFactura] = ruta.getPrefacturasByTienda('frescura');
+  const montos = { credito: 80000, transferencia: 70000, efectivo: 27200 };
+  const confirmar = (servicioRuta, medio, paso, distribucion = montos) =>
+    servicioRuta.confirmarTramoPago('frescura', factura.numeroPrefactura, distribucion, medio, paso);
+
+  assert.throws(() => confirmar(ruta, 'transferencia', 1));
+  assert.throws(() => confirmar(ruta, 'credito', 0, { ...montos, efectivo: 0 }));
+  confirmar(ruta, 'credito', 0);
+  assert.throws(() => confirmar(ruta, 'credito', 0));
+  assert.equal(ruta.getResumenRutaDetallado().tiendasVisitadas, 0);
+  assert.equal(ruta.getResumenRutaDetallado().totalRecaudado, 80000);
+
+  const reanudada = crearServicioRuta('ruta-1', fecha);
+  assert.equal(reanudada.getTiendaById('frescura').pagoEnCurso.siguiente, 1);
+  assert.throws(() => confirmar(reanudada, 'transferencia', 1, { ...montos, credito: 0, efectivo: 107200 }));
+  confirmar(reanudada, 'transferencia', 1);
+  confirmar(reanudada, 'efectivo', 2);
+  assert.throws(() => confirmar(reanudada, 'credito', 0));
+
+  const resumen = reanudada.getResumenRutaDetallado();
+  assert.equal(resumen.tiendasVisitadas, 1);
+  assert.equal(resumen.totalRecaudado, 177200);
+  assert.equal(resumen.totalPendiente, resumen.totalAsignado - 177200);
+  assert.equal(resumen.totalCredito, 80000);
+  assert.equal(resumen.totalDigital, 70000);
+  assert.equal(resumen.totalEfectivo, 27200);
+  assert.equal(resumen.facturasCobradas, 1);
+  assert.equal(reanudada.getTiendaById('frescura').pagoEnCurso, undefined);
+  assert.equal(reanudada.getTiendaById('frescura').facturasDetalle[1].estado, 'pendiente');
+
+  reanudada.confirmarTramoPago('frescura', siguienteFactura.numeroPrefactura,
+    { credito: 0, transferencia: siguienteFactura.saldoTotalNum, efectivo: 0 }, 'transferencia', 0);
+  assert.equal(reanudada.getResumenRutaDetallado().tiendasVisitadas, 1);
+  assert.equal(reanudada.getResumenRutaDetallado().facturasCobradas, 2);
+  assert.equal(crearServicioRuta('ruta-2', fecha).getResumenRutaDetallado().tiendasVisitadas, 0);
+  assert.equal(crearServicioRuta('ruta-1', new Date('2026-11-28T15:00:00Z')).getResumenRutaDetallado().totalRecaudado, 0);
 });
 

@@ -2,17 +2,14 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { MobileHomeBar } from '../../components/atoms/MobileHomeBar/MobileHomeBar';
 import type { PrefacturaCliente } from '../../services/transportistaService';
+import { nombresMediosPago, obtenerMediosActivos, type MontosPago } from '../../types/pagoTransportista';
 import { formatearPesos } from '../../services/productosService';
 import { obtenerPartesColombia } from '../../types/transaccion';
 
-export interface DetallesPagoRealizado {
-  tipo: 'digital_completo' | 'parcial' | 'efectivo' | 'dos_qr';
-  montoDigital?: number;
-  montoEfectivo?: number;
+interface DetallesPagoRealizado {
+  montos: MontosPago;
   efectivoRecibido?: number;
   cambio?: number;
-  montoQr1?: number;
-  montoQr2?: number;
 }
 
 interface TransportistaPagoRecibidoScreenProps {
@@ -121,80 +118,25 @@ export const TransportistaPagoRecibidoScreen: React.FC<TransportistaPagoRecibido
             <span className="text-slate-800 font-medium text-right">{prefactura.pagador}</span>
           </div>
 
-          <div className="flex justify-between py-2 border-b border-dashed border-slate-200">
-            <span className="font-bold text-slate-900 text-left">Medio de Pago</span>
-            <span className="text-slate-800 font-medium text-right">
-              {detallesPago?.tipo === 'dos_qr'
-                ? 'Pago parcial por medios digitales'
-                : detallesPago?.tipo === 'parcial'
-                ? 'Mixto (QR Bre-B + Efectivo)'
-                : detallesPago?.tipo === 'efectivo'
-                ? 'Efectivo'
-                : prefactura.medioPago}
-            </span>
-          </div>
+          {detallesPago && obtenerMediosActivos(detallesPago.montos).map((medio) => (
+            <div key={medio} className="flex justify-between gap-2 border-b border-dashed border-slate-200 py-2">
+              <span className="font-bold text-slate-900">{nombresMediosPago[medio]}</span>
+              <span className="font-semibold text-slate-800">{formatearPesos(detallesPago.montos[medio])}</span>
+            </div>
+          ))}
 
-          {detallesPago?.tipo === 'dos_qr' && (
-            <>
-              <div className="flex justify-between py-2 border-b border-dashed border-slate-200">
-                <span className="font-bold text-indigo-900 text-left">1er Cobro QR Bre-B</span>
-                <span className="text-indigo-900 font-bold text-right">
-                  ${detallesPago.montoQr1?.toLocaleString('es-CO')}
-                </span>
-              </div>
-              <div className="flex justify-between py-2 border-b border-dashed border-slate-200">
-                <span className="font-bold text-indigo-900 text-left">2do Cobro QR Bre-B</span>
-                <span className="text-indigo-900 font-bold text-right">
-                  ${detallesPago.montoQr2?.toLocaleString('es-CO')}
-                </span>
-              </div>
-            </>
+          {detallesPago?.efectivoRecibido !== undefined && (
+            <div className="flex justify-between border-b border-dashed border-slate-200 py-2">
+              <span className="font-bold text-slate-900">Efectivo recibido</span>
+              <span className="font-medium text-slate-800">{formatearPesos(detallesPago.efectivoRecibido)}</span>
+            </div>
           )}
 
-          {detallesPago?.tipo === 'parcial' && (
-            <>
-              <div className="flex justify-between py-2 border-b border-dashed border-slate-200">
-                <span className="font-bold text-indigo-900 text-left">Cobro QR Bre-B</span>
-                <span className="text-indigo-900 font-bold text-right">
-                  ${detallesPago.montoDigital?.toLocaleString('es-CO')}
-                </span>
-              </div>
-              <div className="flex justify-between py-2 border-b border-dashed border-slate-200">
-                <span className="font-bold text-emerald-900 text-left">Cobro en Efectivo</span>
-                <span className="text-emerald-900 font-bold text-right">
-                  ${detallesPago.montoEfectivo?.toLocaleString('es-CO')}
-                </span>
-              </div>
-              {detallesPago.cambio !== undefined && detallesPago.cambio > 0 && (
-                <div className="flex justify-between py-2 border-b border-dashed border-slate-200 bg-emerald-50/50 -mx-1 px-1 rounded-sm">
-                  <span className="font-bold text-emerald-800 text-left">Cambio entregado</span>
-                  <span className="text-emerald-800 font-bold text-right">
-                    ${detallesPago.cambio.toLocaleString('es-CO')}
-                  </span>
-                </div>
-              )}
-            </>
-          )}
-
-          {detallesPago?.tipo === 'efectivo' && (
-            <>
-              {detallesPago.efectivoRecibido !== undefined && detallesPago.efectivoRecibido > 0 && (
-                <div className="flex justify-between py-2 border-b border-dashed border-slate-200">
-                  <span className="font-bold text-slate-900 text-left">Efectivo Recibido</span>
-                  <span className="text-slate-800 font-medium text-right">
-                    ${detallesPago.efectivoRecibido.toLocaleString('es-CO')}
-                  </span>
-                </div>
-              )}
-              {detallesPago.cambio !== undefined && detallesPago.cambio > 0 && (
-                <div className="flex justify-between py-2 border-b border-dashed border-slate-200 bg-emerald-50/50 -mx-1 px-1 rounded-sm">
-                  <span className="font-bold text-emerald-800 text-left">Cambio entregado</span>
-                  <span className="text-emerald-800 font-bold text-right">
-                    ${detallesPago.cambio.toLocaleString('es-CO')}
-                  </span>
-                </div>
-              )}
-            </>
+          {detallesPago?.cambio !== undefined && detallesPago.cambio > 0 && (
+            <div className="flex justify-between border-b border-dashed border-slate-200 py-2">
+              <span className="font-bold text-emerald-800">Cambio entregado</span>
+              <span className="font-semibold text-emerald-800">{formatearPesos(detallesPago.cambio)}</span>
+            </div>
           )}
 
           <div className="flex justify-between py-2 border-b border-dashed border-slate-200">

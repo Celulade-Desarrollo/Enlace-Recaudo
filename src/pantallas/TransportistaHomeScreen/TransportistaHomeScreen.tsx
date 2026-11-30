@@ -9,13 +9,12 @@ import {
   TransportistaBottomNav,
   type TransportistaTab
 } from '../../components/organisms/TransportistaBottomNav/TransportistaBottomNav';
-import {
-  transportistaService,
-  type TiendaRuta
-} from '../../services/transportistaService';
+import type { ServicioTransportista, TiendaRuta } from '../../services/transportistaService';
+import { formatearPesos } from '../../services/productosService';
 import { useAuth } from '../../context/AuthContext';
 
 interface TransportistaHomeScreenProps {
+  servicio: ServicioTransportista;
   onSelectTienda?: (tienda: TiendaRuta) => void;
   onVerResumenCierre?: () => void;
   className?: string;
@@ -41,6 +40,7 @@ const itemVariants: Variants = {
 };
 
 export const TransportistaHomeScreen: React.FC<TransportistaHomeScreenProps> = ({
+  servicio,
   onSelectTienda,
   onVerResumenCierre,
   className = ''
@@ -65,20 +65,13 @@ export const TransportistaHomeScreen: React.FC<TransportistaHomeScreenProps> = (
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showUserMenu]);
 
-  const resumenRuta = useMemo(() => {
-    return transportistaService.getResumenRutaDetallado();
-  }, []);
-
-  const tiendas = useMemo(() => {
-    return transportistaService.getTiendasRuta();
-  }, []);
+  const resumenRuta = useMemo(() => servicio.getResumenRutaDetallado(), [servicio]);
+  const tiendas = resumenRuta.tiendas;
 
   const pendientes = useMemo(() => tiendas.filter((t) => t.estado === 'pendiente'), [tiendas]);
   const visitados = useMemo(() => tiendas.filter((t) => t.estado === 'visitado'), [tiendas]);
 
-  const totalARecaudar = useMemo(() => {
-    return transportistaService.getTotalARecaudarHoy().formateado;
-  }, []);
+  const totalARecaudar = formatearPesos(resumenRuta.totalAsignado);
 
   // Lista según filtro activo y búsqueda
   const tiendasFiltradas = useMemo(() => {
@@ -154,6 +147,12 @@ export const TransportistaHomeScreen: React.FC<TransportistaHomeScreenProps> = (
               <h1 className="text-[34px] sm:text-[36px] font-extrabold text-white tracking-tight mt-1">
                 {totalARecaudar}
               </h1>
+              <div className="mt-3 flex flex-col items-center gap-0.5 border-t border-white/20 px-5 pt-2.5">
+                <span className="text-xs text-blue-100">Recaudado hasta el momento</span>
+                <strong className="text-xl font-bold tracking-tight tabular-nums">
+                  {formatearPesos(resumenRuta.totalRecaudado)}
+                </strong>
+              </div>
             </div>
           </div>
 
@@ -222,10 +221,12 @@ export const TransportistaHomeScreen: React.FC<TransportistaHomeScreenProps> = (
                           <Icon name="circle-check" size={28} stroke={2.2} />
                         </div>
                         <h3 className="text-base font-bold text-slate-900 tracking-tight">
-                          ¡Ruta completada!
+                          {resumenRuta.totalPendiente > 0 ? 'Todas las tiendas visitadas' : '¡Ruta completada!'}
                         </h3>
                         <p className="text-xs text-slate-500 mt-1 mb-5 leading-relaxed">
-                          No quedan más tiendas por visitar. Ya puedes realizar el arqueo y cierre diario de ruta.
+                          {resumenRuta.totalPendiente > 0
+                            ? 'Abre una tienda en Visitados para continuar con sus facturas pendientes.'
+                            : 'No quedan más tiendas por visitar. Ya puedes realizar el arqueo y cierre diario de ruta.'}
                         </p>
                         <motion.button
                           type="button"
@@ -239,7 +240,7 @@ export const TransportistaHomeScreen: React.FC<TransportistaHomeScreenProps> = (
                       </div>
                     ) : (
                       <p className="text-sm text-slate-500 font-medium">
-                        Aún no se han registrado cobros visitados
+                        Aún no hay tiendas visitadas.
                       </p>
                     )}
                   </div>
